@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-and-compose:
+    name: Python and Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up JDK for PySpark tests
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run linting
+        run: uv run ruff check .
+
+      - name: Run automated tests
+        env:
+          PYSPARK_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          PYSPARK_DRIVER_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: uv run pytest -q
+
+      - name: Validate base Docker Compose configuration
+        run: docker compose config -q
+
+      - name: Validate AWS Docker Compose overlay
+        env:
+          THREATFLOW_AWS_CONFIG_FILE: /tmp/threatflow-ci/aws-config
+          THREATFLOW_AWS_LOGIN_CACHE_DIR: /tmp/threatflow-ci/aws-login-cache
+        run: docker compose -f docker-compose.yml -f docker-compose.aws.yml config -q
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform-plugin-cache
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.14.6"
+          terraform_wrapper: false
+
+      - name: Cache Terraform providers
+        uses: actions/cache@v5
+        with:
+          path: .terraform-plugin-cache
+          key: ${{ runner.os }}-terraform-${{ hashFiles('infra/**/.terraform.lock.hcl') }}
+          restore-keys: |
+            ${{ runner.os }}-terraform-
+
+      - name: Create Terraform provider cache directory
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra
+
+      - name: Initialize and validate Terraform configurations
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r directory; do
+            echo "::group::terraform validate ${directory}"
+            terraform -chdir="${directory}" init -backend=false -input=false
+            terraform -chdir="${directory}" validate
+            echo "::endgroup::"
+          done < <(find infra -name versions.tf -exec dirname {} \; | sort -u)
+
+      - name: Run Terraform module tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r directory; do
+            echo "::group::terraform test ${directory}"
+            terraform -chdir="${directory}" test
+            echo "::endgroup::"
+          done < <(find infra/modules -path '*/tests/*.tftest.hcl' -exec dirname {} \; | xargs -n1 dirname | sort -u)

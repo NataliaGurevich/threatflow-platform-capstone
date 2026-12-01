@@ -367,6 +367,11 @@ Useful individual checks are:
 docker compose config -q
 ```
 
+GitHub Actions runs the locked Python 3.12 test environment with JDK 21, validates the base and
+AWS-overlay Compose configurations, and checks every Terraform module and environment with
+`terraform fmt`, `terraform validate`, and the repository's mocked module tests. The CI workflow
+does not plan, apply, or deploy infrastructure and does not use AWS credentials.
+
 For local Spark tests, select JDK 21 and point Spark workers at the project interpreter:
 
 ```bash
