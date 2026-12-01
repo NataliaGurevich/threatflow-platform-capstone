@@ -39,15 +39,15 @@ def enable_lambda_logger_for_capture():
 
 
 def raw() -> bytes:
-    return gzip.compress(
-        (
+    buffer = BytesIO()
+    with gzip.GzipFile(fileobj=buffer, mode="wb", filename="", mtime=0) as archive:
+        archive.write(
             b"#model_version:v2025.03.14,score_date:2026-11-11T00:00:00Z\n"
             b"cve,epss,percentile\n"
             b"CVE-2026-0001,0.1,0.2\n"
             b"CVE-2026-0002,0.3,0.4\n"
-        ),
-        mtime=0,
-    )
+        )
+    return buffer.getvalue()
 
 
 def test_config_reads_exact_date_completeness_overrides(monkeypatch):

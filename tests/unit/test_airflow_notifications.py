@@ -14,6 +14,18 @@ from threatflow.orchestration.airflow_notifications import (
 TOPIC_ARN = "arn:aws:sns:eu-central-1:123456789012:threatflow-alerts"
 
 
+@pytest.fixture(autouse=True)
+def enable_notification_logger_for_capture():
+    """Isolate this module from Airflow's process-wide logging configuration."""
+    logger = logging.getLogger("threatflow.orchestration.airflow_notifications")
+    previously_disabled = logger.disabled
+    logger.disabled = False
+    try:
+        yield
+    finally:
+        logger.disabled = previously_disabled
+
+
 class RecordingSns:
     def __init__(self):
         self.calls = []
