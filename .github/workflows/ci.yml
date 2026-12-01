@@ -53,6 +53,9 @@ jobs:
           PYSPARK_DRIVER_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: uv run pytest -q
 
+      - name: Prepare CI Docker Compose environment
+        run: cp .env.example .env
+
       - name: Validate base Docker Compose configuration
         run: docker compose config -q
 
