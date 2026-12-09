@@ -4,7 +4,8 @@
 
 Target duration: **8 minutes**, followed by questions. Keep the local stack running before
 the presentation. Do not run ingestion, migrations, backfills or external API requests live.
-The live portion uses only the verified demo command and read-only analytical SQL.
+The live portion uses only the verified demo command and the existing Metabase dashboard or
+read-only Athena results.
 
 ## Before the presentation
 
@@ -21,8 +22,8 @@ Keep these pages/files ready:
 4. Metabase Vulnerability Priority Queue dashboard
 5. Terminal at the completed demo output
 
-Do not depend on live public APIs. If the UI is unavailable, show the read-only SQL results
-from the terminal.
+Do not depend on live public APIs. If the UI is unavailable, show previously captured read-only
+Athena results and their committed Gold metadata.
 
 ## 0:00–0:45 — Problem and user
 
@@ -119,19 +120,19 @@ Narrate the important lines:
 1. Ruff and unit/orchestration tests pass.
 2. Disposable PostgreSQL integration tests pass.
 3. Airflow reports no DAG import errors.
-4. PostgreSQL answers the priority and data-quality queries.
+4. All four expected Airflow DAGs are registered.
+5. PostgreSQL and Metabase report healthy service state.
 
-> The exact counts change as public data changes. In the verified run on 10 November 2026,
-> the queue contained 4,576 active candidates: 1,024 P1, 749 P2, 2,791 P3 and 12 WATCH. The
-> overall data-quality status was OK across eight evaluated signals, with no warnings or
-> critical signals.
+> PostgreSQL stores Airflow and Metabase metadata only. The current business data lives in S3
+> Bronze, Silver and Gold, so I verify the analytical result separately through Athena and the
+> Metabase dashboard.
 
 Do not spend presentation time waiting for Testcontainers; show completed output. Run the
 command live only if explicitly requested.
 
 ## 6:15–7:15 — Data product
 
-**Show:** Metabase priority queue or the SQL result.
+**Show:** Metabase priority queue or a previously completed read-only Athena result.
 
 **Say:**
 

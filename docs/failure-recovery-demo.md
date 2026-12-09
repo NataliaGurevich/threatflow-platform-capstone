@@ -25,15 +25,17 @@ The command performs:
 4. Airflow-independent orchestration tests.
 5. Docker Compose configuration validation.
 
-To also show the analytical product using an already-running local stack:
+To also verify the already-running local control plane and BI service:
 
 ```bash
 ./scripts/run-capstone-demo.sh --with-running-stack
 ```
 
-This mode executes only read-only SQL against the configured application database. It does
-not start/stop services, run migrations, download feeds or modify rows. It also verifies
-that the running Airflow container reports no DAG import errors.
+This mode checks PostgreSQL and Metabase health, verifies that Airflow reports no DAG import
+errors, and confirms that all four expected DAGs are registered. It does not start or stop
+services, run migrations, download feeds or modify rows. PostgreSQL contains Airflow and
+Metabase metadata only. Verify the current S3 Gold product separately through Athena or the
+Metabase dashboard.
 
 ## Scenario A — immutable and idempotent Raw storage
 
@@ -94,10 +96,10 @@ Evidence:
 
 ## Scenario E — analytical output and trust indicators
 
-With the stack running, the demo displays the priority summary and overall data-quality
-status. The expected result is not a fixed row count—the public sources evolve—but the
-queries must return successfully and expose freshness/integrity status alongside the
-investigation product.
+With the stack running, the demo verifies the local control-plane and Metabase services. Show the
+current priority summary and trust indicators through the Metabase dashboard or read-only Athena
+queries. The expected result is not a fixed row count because the public sources evolve. The
+dashboard must identify its committed Gold snapshot and expose freshness or lineage metadata.
 
 ## Scenario F — local-to-S3 reconciliation recovery
 

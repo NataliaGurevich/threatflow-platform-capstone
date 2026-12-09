@@ -35,6 +35,22 @@ def test_lambda_release_requires_explicit_saved_plan_apply() -> None:
     assert 'for function_name in "$cisa_function" "$epss_function" "$nvd_function"' in source
 
 
+def test_capstone_demo_matches_current_metadata_only_postgres_architecture() -> None:
+    script = Path("scripts/run-capstone-demo.sh")
+    source = script.read_text()
+
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    assert "check_expected_airflow_dags" in source
+    assert "nvd_daily cisa_daily epss_daily threat_intel_backfill" in source
+    assert "check_metabase_health" in source
+    assert "http://localhost:3000/api/health" in source
+    assert "configure_java_21" in source
+    assert "JDK 21 for local Spark tests" in source
+    assert "analytics/local/vulnerability_priority_summary.sql" not in source
+    assert "analytics/local/data_quality_overall_status.sql" not in source
+    assert "PostgreSQL stores Airflow and Metabase metadata only" in source
+
+
 @pytest.mark.parametrize(
     "generated_path",
     [

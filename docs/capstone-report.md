@@ -128,14 +128,17 @@ uv sync --group dev
 ```
 
 For the complete local platform, set non-placeholder secrets in `.env`, then use the Docker
-Compose instructions in the root README. Once the stack contains ingested data, run:
+Compose instructions in the root README. To verify the running local control plane and BI
+service, run:
 
 ```bash
 ./scripts/run-capstone-demo.sh --with-running-stack
 ```
 
-The demo never calls production APIs or performs a backfill. PostgreSQL integration tests
-use disposable containers; read-only analytical mode uses the already-running local stack.
+The demo never calls production APIs or performs a backfill. PostgreSQL integration tests use
+disposable containers. The running-stack mode checks service health, DAG parsing and the four
+expected DAG IDs. PostgreSQL stores service metadata only; verify the S3 Gold analytical product
+separately through Athena or Metabase.
 
 ## Limitations and future improvements
 

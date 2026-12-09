@@ -33,7 +33,44 @@ check_airflow_imports() {
   [[ "$output" == "[]" ]]
 }
 
+check_expected_airflow_dags() {
+  local output
+  local dag_id
+  output="$(docker compose exec -T airflow-api-server airflow dags list --output json)" || return 1
+  for dag_id in nvd_daily cisa_daily epss_daily threat_intel_backfill; do
+    grep -Eq "\"dag_id\"[[:space:]]*:[[:space:]]*\"${dag_id}\"" <<<"$output" || return 1
+  done
+}
+
+check_metabase_health() {
+  docker compose exec -T metabase \
+    curl --fail --silent http://localhost:3000/api/health >/dev/null
+}
+
+configure_java_21() {
+  local java_version
+  local java_home_21
+
+  java_version="$(java -version 2>&1 | head -n 1)" || true
+  if [[ "$java_version" == *'"21.'* ]]; then
+    return 0
+  fi
+
+  if [[ -x /usr/libexec/java_home ]] && \
+    java_home_21="$(/usr/libexec/java_home -v 21 2>/dev/null)"; then
+    export JAVA_HOME="$java_home_21"
+    export PATH="$JAVA_HOME/bin:$PATH"
+    echo "INFO: Using JDK 21 for local Spark tests: $JAVA_HOME"
+    return 0
+  fi
+
+  echo "JDK 21 is required for the local Spark/Parquet tests." >&2
+  echo "Configure JAVA_HOME to a JDK 21 installation and rerun the demo." >&2
+  return 1
+}
+
 run_required "Ruff" .venv/bin/python -m ruff check .
+run_required "JDK 21 for local Spark tests" configure_java_21
 run_required "Unit and orchestration tests" .venv/bin/python -m pytest -q tests/unit tests/airflow/test_backfill_controller.py tests/airflow/test_orchestration.py
 run_required "Compose configuration" docker compose config -q
 
@@ -57,10 +94,12 @@ rm -f "$integration_output"
 if [[ "$with_running_stack" == true ]]; then
   run_required "Running PostgreSQL service" docker compose exec -T postgres pg_isready
   run_required "Airflow DAG import errors" check_airflow_imports
-  run_required "Priority queue summary (read-only)" \
-    sh -c 'docker compose exec -T postgres sh -c '\''psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'\'' < analytics/vulnerability_priority_summary.sql'
-  run_required "Overall data-quality status (read-only)" \
-    sh -c 'docker compose exec -T postgres sh -c '\''psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'\'' < analytics/data_quality_overall_status.sql'
+  run_required "Expected Airflow DAGs" check_expected_airflow_dags
+  run_required "Running Metabase service" check_metabase_health
+
+  echo
+  echo "INFO: PostgreSQL stores Airflow and Metabase metadata only."
+  echo "INFO: Verify the S3 Gold product through Athena or the Metabase dashboard separately."
 fi
 
 echo

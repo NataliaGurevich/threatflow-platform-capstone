@@ -356,8 +356,14 @@ or perform a historical backfill:
 ./scripts/run-capstone-demo.sh
 ```
 
-If the local stack already contains ingested data, add `--with-running-stack` to run the
-read-only analytical checks against it.
+The demo requires JDK 21 for its local Spark/Parquet tests. On macOS, the script selects an
+installed JDK 21 automatically when another Java version is active; otherwise configure
+`JAVA_HOME` to JDK 21 before running it.
+
+Add `--with-running-stack` to verify PostgreSQL and Metabase health, Airflow DAG parsing, and
+registration of all four expected DAGs. PostgreSQL stores service metadata only, so this mode
+does not run legacy analytical SQL against PostgreSQL. Verify the current S3 Gold product through
+Athena or the Metabase dashboard.
 
 Useful individual checks are:
 
