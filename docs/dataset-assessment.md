@@ -31,7 +31,7 @@ available NVD or EPSS data; it remains useful when one enrichment source is unav
 | Sensitive data | No personal or organisational asset data in the selected projection | No personal data in the selected catalog fields | No personal data in the published scores |
 | Suitability | Best source for a broad searchable CVE universe and for demonstrating incremental mutable ingestion | Strong signal of confirmed exploitation and actionable remediation context | Adds probability and trend, reducing reliance on technical severity alone |
 | Missing context | Does not say whether a product is installed, exposed, critical or patched; CVSS is not organisational risk | Catalog membership does not prove presence in a particular organisation | Not impact, exposure or complete risk; score changes can reflect model/input changes |
-| Feasibility | Feasible with bounded windows, pagination, throttling and local PostgreSQL | Highly feasible because the catalog is small and snapshot based | Feasible with daily compressed files, bounded retained detail and permanent summaries/Raw files |
+| Feasibility | Feasible with bounded windows, pagination, throttling and immutable S3 windows | Highly feasible because the catalog is small and snapshot based | Feasible with daily compressed files and date-partitioned Silver history |
 | Source outage response | Retry; do not advance checkpoint; recover gaps with `modified` backfill | Keep last valid current state; daily reconciliation and Git history remain recovery paths | Fail the date; retry after publication; backfill the exact missing date |
 
 ## Why the hero and fallback were selected
@@ -57,9 +57,9 @@ a daily time series and an enrichment signal combined with NVD and CISA KEV.
 - ThreatFlow provides an investigation queue, not proof that an organisation is vulnerable.
 - The current model has no asset inventory, installed versions, exposure, business
   criticality, compensating controls or remediation status.
-- The project retains the latest NVD and CISA state in serving tables. Exact Raw responses,
-  CISA change events and retained EPSS daily rows/summaries provide the available history.
-- Source schemas, publication schedules and model versions may change. Raw preservation and
+- The project retains accepted source history in committed Silver partitions. Gold selects the
+  source-effective inputs required for each analytical snapshot.
+- Source schemas, publication schedules and model versions may change. Bronze preservation and
   explicit validation make reprocessing possible but do not eliminate upstream risk.
 
 ## Authoritative references

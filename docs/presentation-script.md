@@ -65,12 +65,13 @@ Mention one limitation per source:
 **Say:**
 
 > Airflow schedules source-specific Python services. The DAGs contain orchestration rather
-> than HTTP or SQL logic. Exact source bytes are stored before parsing in immutable,
-> content-addressed Raw storage. PostgreSQL stores current, retained history and operational
-> control data. Read-only analytical SQL supplies Metabase. The AWS lakehouse is a future
-> evolution, not something I claim is already deployed.
+> than HTTP or SQL logic. Exact source bytes are stored in content-addressed S3 Bronze.
+> Source-specific SQS queues and Lambda functions publish typed Silver Parquet. Glue Spark
+> combines committed Silver inputs into Gold detail and summary products. Glue Catalog and
+> Athena expose the exact committed locations to Metabase. PostgreSQL stores only Airflow and
+> Metabase metadata.
 
-Point out why Raw and normalized storage are separate: replay, audit and parser changes.
+Point out why Bronze and Silver are separate: replay, audit and parser changes.
 
 ## 2:45–3:45 — Data model and incremental processing
 
@@ -79,15 +80,14 @@ Point out why Raw and normalized storage are separate: replay, audit and parser 
 **Say:**
 
 > Each source has different change semantics. NVD uses modification windows and advances a
-> durable checkpoint only after a complete successful window. CISA uses full snapshots and
-> exact-content hashes; consecutive valid snapshots produce added, modified and removed
-> events. EPSS is keyed by CVE plus source score date, while a separate current table supports
-> fast joins. Replays use database UPSERTs and cannot create duplicate business keys.
+> durable S3 checkpoint only after a complete successful window. CISA uses full snapshots and
+> exact-content hashes. EPSS is keyed by CVE plus source score date. Silver manifests are
+> published last, and Gold derives an immutable run ID from the selected input fingerprint.
 
 Call out two safeguards:
 
-- an older NVD record cannot overwrite a newer version;
-- an older EPSS backfill cannot regress the current score.
+- Gold selects the latest NVD source version and rejects conflicting equal versions;
+- a different source identity cannot silently overwrite a committed Silver partition.
 
 ## 3:45–4:45 — Data quality and recovery
 
@@ -99,13 +99,14 @@ Call out two safeguards:
 > count-mismatched and implausibly shrinking snapshots. EPSS validates source date, ranges,
 > duplicates and conservative completeness thresholds. NVD validates pagination totals and
 > does not advance coverage after a partial traversal. Errors propagate to Airflow as failed
-> tasks, normalized writes roll back, and Raw evidence remains available for replay.
+> tasks, rejected bytes remain in quarantine, and accepted Bronze evidence remains available
+> for replay.
 
 Concrete example:
 
-> If an EPSS historical file contains only one valid-looking row, ThreatFlow fails before
-> opening the database. A later retry of the correct date is safe because the business key is
-> CVE plus score date.
+> If an EPSS historical file contains only one valid-looking row, ThreatFlow quarantines it and
+> fails before Silver publication. A later retry of the correct date is safe because the Silver
+> identity includes the source date and exact Bronze input.
 
 ## 4:45–6:15 — Live demonstration
 
@@ -147,12 +148,11 @@ Open one example row and explain which source contributes each visible signal.
 
 **Say:**
 
-> I deliberately kept the implemented capstone reproducible on Docker Compose instead of
-> adding distributed technology without evidence. Immutable Raw is now replicated to S3 and a
-> measured exact-byte restore has been demonstrated. The next scale step is partitioned Parquet
-> plus Athena for historical analytics, while PostgreSQL remains the current-state serving
-> layer. Asset inventory is still required before the product can make organisation-specific
-> prioritisation claims.
+> I kept the control plane reproducible on Docker Compose and used managed AWS services only for
+> the data plane. S3 Bronze preserves exact evidence, Lambda publishes typed Silver Parquet, and
+> Glue builds committed Gold datasets served through Athena and Metabase. The next product step is
+> asset inventory and product matching, which are required before the output can make
+> organisation-specific prioritisation claims.
 
 Close with:
 

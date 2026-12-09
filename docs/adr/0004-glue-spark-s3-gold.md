@@ -1,7 +1,16 @@
 # ADR 0004: Build S3 Gold datasets with AWS Glue Spark
 
-- Status: Accepted; local and manual AWS Glue runtime implemented, AWS deployment pending
+- Status: Accepted and implemented; environment deployment evidence is tracked separately
 - Date: 2026-11-19
+
+## Implementation update
+
+The repository now contains the S3 publisher, committed-input resolver, Glue entry point, exact
+Catalog partition registration, Athena views, Terraform-managed daily EventBridge schedule,
+CloudWatch/SNS failure handling and Metabase serving queries. The original staged rollout below
+is retained as decision history; statements that scheduling, S3 publication or Metabase are
+future slices no longer describe the current repository implementation. This ADR does not by
+itself prove the state of any particular AWS account.
 
 ## Context
 

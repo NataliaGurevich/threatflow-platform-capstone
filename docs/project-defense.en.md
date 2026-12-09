@@ -1,5 +1,10 @@
 # ThreatFlow project defense
 
+> **Architecture status:** this long-form defense document records the earlier hybrid rollout and
+> is retained for decision history. Its local Raw/PostgreSQL application-data sections are
+> superseded by ADR 0003. Use `README.md`, `docs/capstone-report.md`, `docs/data-model.md` and
+> `docs/presentation-script.md` for the current S3-only data plane and presentation claims.
+
 ## Key concepts and abbreviations
 
 Terms with a dotted underline have a hover tooltip. Tooltips use HTML `<abbr title="…">`;

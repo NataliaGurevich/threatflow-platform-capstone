@@ -1,5 +1,9 @@
 # Architectural study of a vulnerability intelligence data pipeline
 
+> **Status:** this is a design study containing alternatives and earlier rollout assumptions. It
+> is not the current runtime contract. The accepted implementation is ADR 0003 plus ADR 0004 and
+> is summarised in `README.md`, `docs/capstone-report.md` and `docs/data-model.md`.
+
 ## Purpose
 
 The system regularly acquires public vulnerability

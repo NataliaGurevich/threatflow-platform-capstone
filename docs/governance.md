@@ -42,49 +42,45 @@ posture and must be access-controlled, minimised and assigned an explicit retent
 
 ## Access control
 
-- Ingestion services require write access to application tables and Raw storage.
-- Airflow metadata remains logically separate from application data.
-- Metabase uses a dedicated read-only analytics principal for ThreatFlow data and a separate
-  database/user for its own application metadata.
+- Ingestion services require scoped write access to S3 Bronze and the source-specific control
+  objects they own. Lambda writers can read matching Bronze versions and write only their Silver
+  prefixes; the Glue role reads committed Silver and writes Gold/Catalog state.
+- Airflow and Metabase metadata databases remain logically separate from pipeline data.
+- Metabase uses a dedicated read-only Athena principal and workgroup for ThreatFlow data and a
+  separate PostgreSQL database/user for its own application metadata.
 - Developers should use isolated disposable databases for destructive tests.
 - Production/staging data, volumes or schemas must not be dropped or reset as part of a demo.
-- A future cloud deployment must use least-privilege task roles, private database access,
-  encryption in transit/at rest and auditable access logs.
+- AWS resources use least-privilege service roles, encryption and bounded log/result retention.
+  Any production promotion must additionally review network boundaries and auditable data access.
 
 ## Credentials and configuration
 
 - `.env` is excluded from Git; `.env.example` contains placeholders only.
 - PostgreSQL, Airflow and Metabase passwords and the Airflow JWT secret are injected through
   environment configuration.
-- Optional NVD and GitHub tokens are never logged or stored in Raw manifests.
+- Optional NVD and GitHub tokens are never logged or stored in Bronze manifests.
 - Credentials must not be placed in DAG source, command-line history, analytical SQL,
   screenshots or documentation.
-- Cloud deployment should replace long-lived credentials with IAM roles and store remaining
-  secrets in an appropriate secret manager.
+- Local AWS access uses short-lived credentials. Managed compute uses IAM roles; remaining
+  production secrets belong in an appropriate secret manager.
 
 ## Retention and deletion
 
 | Data | Current policy | Rationale |
 | --- | --- | --- |
-| Exact Raw artifacts | Retained; no automatic local deletion | Required for replay, audit and parser changes |
-| `raw_artifacts` manifest | Retained | Provenance and observation history |
-| `nvd_cves`, `cisa_kev_vulnerabilities` | Latest accepted state | Low-latency serving tables |
-| `cisa_kev_changes` | Retained | Explainable snapshot-change history |
-| `epss_scores` | Latest 30 inclusive source dates by default | Bounds PostgreSQL growth while supporting short trends |
-| `epss_daily_summaries` | Retained | Compact long-term trend evidence |
+| S3 Bronze accepted objects | Versioned and retained under lifecycle policy | Replay, audit and parser changes |
+| S3 Bronze quarantine | Isolated and retained for bounded investigation | Diagnose rejected payloads without promoting them |
+| S3 Silver Parquet and manifests | Immutable source-effective history | Rebuild Gold and preserve source semantics |
+| S3 Gold runs and product commits | Immutable analytical snapshots | Auditable dashboards and reproducible lineage |
+| Athena query results | Short bounded retention | Avoid uncontrolled duplicate analytical storage |
 | Airflow metadata/XCom | Configurable maintenance retention | Limits operational metadata growth |
-| Database backups | Configured operational retention with checksum validation | Recovery without indefinite uncontrolled accumulation |
+| Airflow/Metabase database backups | Configured retention with checksum validation | Recover service metadata without indefinite growth |
+| Legacy PostgreSQL application tables | Compatibility/test scope only | Historical migrations and recovery tooling, not active serving |
 
-Before production deployment, owners must approve Raw retention, backup retention, recovery
-objectives and any legal hold requirements. The target S3 design adds versioning and explicit
-lifecycle rules rather than silently inheriting the local indefinite policy.
-
-Validated S3 Bronze objects are recovery and audit copies. An upload must be checksum-verified
-and represented in `raw_artifact_locations`; object presence alone is not acceptance evidence.
-S3 must not trigger a parallel normalization path while Airflow owns orchestration. Before any
-local cleanup is enabled, complete a restore/replay drill from S3 and document the minimum local
-retention window. Production rollout should add least-privilege access, upload/verification
-failure alerts, and appropriate CloudTrail data-event or S3 access telemetry after reviewing its
+Before production promotion, owners must approve Bronze/Silver/Gold lifecycle periods, backup
+retention, recovery objectives and any legal hold requirements. Object presence alone is not
+acceptance evidence: downstream readers require the relevant validated manifest or product
+commit. CloudTrail data-event or S3 access telemetry should be enabled only after reviewing its
 cost and retention implications.
 
 ## Responsible interpretation
@@ -100,10 +96,10 @@ cost and retention implications.
 
 ## Incident and correction handling
 
-Invalid or implausibly incomplete source payloads must fail ingestion and retain Raw evidence
-for investigation. Corrections are applied through replay/upsert, never manual table edits or
-truncation. Logs must identify the source, stage, interval/hash and safe record counts without
-printing secrets or full feeds.
+Invalid or implausibly incomplete source payloads must fail ingestion and retain exact bytes in
+quarantine for investigation. Corrections use bounded replay and a new immutable identity; they
+must not overwrite committed evidence, edit Parquet manually or truncate datasets. Logs identify
+the source, stage, interval/hash and safe record counts without printing secrets or full feeds.
 
 ## References
 

@@ -2,154 +2,131 @@
 
 ## Model objective
 
-The implemented local model separates immutable evidence, operational coverage, current
-serving state, retained history and analytical outputs. It is deliberately smaller than the
-target AWS lakehouse: PostgreSQL and local Raw storage are sufficient for the capstone MVP.
+The active model separates immutable source evidence, validated source history and analytical
+products. Source-effective time remains distinct from acquisition and processing time.
 
 ```mermaid
-erDiagram
-    RAW_ARTIFACTS {
-        bigint id PK
-        string source
-        string sha256
-        text storage_path
-        timestamptz first_acquired_at
-        timestamptz last_seen_at
-        int seen_count
-        string request_mode
-        timestamptz requested_start
-        timestamptz requested_end
-        int record_count
-        string source_revision
-    }
+flowchart LR
+    subgraph Bronze["Bronze: immutable evidence"]
+        NVD["NVD pages<br/>source + SHA-256"]
+        NW["NVD window manifest<br/>mode + UTC boundaries"]
+        CISA["CISA catalog snapshot<br/>source + SHA-256"]
+        EPSS["EPSS daily archive<br/>source + SHA-256"]
+        Q["Quarantine<br/>rejected exact bytes"]
+        CP["S3 control state<br/>NVD covered_until"]
+    end
 
-    RAW_ARTIFACT_LOCATIONS {
-        bigint id PK
-        bigint artifact_id FK
-        string backend
-        text uri
-        string storage_bucket
-        text storage_key
-        text storage_version_id
-        timestamptz first_recorded_at
-        timestamptz last_verified_at
-    }
+    subgraph Silver["Silver: validated source history"]
+        NS["NVD committed windows<br/>one CVE observation per window"]
+        CS["CISA committed snapshots<br/>one CVE per revision"]
+        ES["EPSS score partitions<br/>one CVE per score_date"]
+    end
 
-    INGESTION_CHECKPOINTS {
-        string source PK
-        timestamptz covered_until
-    }
+    subgraph Gold["Gold: analytical products"]
+        GD["vulnerability_priority_daily<br/>one prioritised CVE per snapshot_date"]
+        GS["vulnerability_priority_summary_daily<br/>one priority tier per snapshot_date"]
+        PC["shared product commit<br/>input fingerprint + run_id"]
+    end
 
-    NVD_CVES {
-        string cve_id PK
-        text description
-        timestamptz published
-        timestamptz last_modified
-        float cvss_score
-        string cvss_severity
-        jsonb cwe_ids
-        jsonb references
-    }
-
-    CISA_KEV_VULNERABILITIES {
-        string cve_id PK
-        text vendor_project
-        text product
-        date date_added
-        date due_date
-        string known_ransomware_campaign_use
-    }
-
-    CISA_KEV_CHANGES {
-        bigint id PK
-        string commit_sha
-        string revision_type
-        timestamptz committed_at
-        string cve_id
-        string change_type
-        jsonb previous_values
-        jsonb current_values
-    }
-
-    EPSS_SCORES {
-        string cve_id PK
-        date score_date PK
-        float epss_score
-        float percentile
-    }
-
-    EPSS_CURRENT {
-        string cve_id PK
-        date score_date
-        float epss_score
-        float percentile
-    }
-
-    EPSS_DAILY_SUMMARIES {
-        date score_date PK
-        int record_count
-        float average_score
-        float maximum_score
-        int low_risk_count
-        int medium_risk_count
-        int high_risk_count
-    }
-
-    NVD_CVES o|..o| CISA_KEV_VULNERABILITIES : "logical join by cve_id"
-    NVD_CVES o|..o| EPSS_CURRENT : "logical join by cve_id"
-    CISA_KEV_VULNERABILITIES o|..o| EPSS_CURRENT : "logical join by cve_id"
-    CISA_KEV_VULNERABILITIES ||..o{ CISA_KEV_CHANGES : "change history by cve_id"
-    EPSS_CURRENT ||..o{ EPSS_SCORES : "latest from retained dates"
-    EPSS_DAILY_SUMMARIES ||..o{ EPSS_SCORES : "aggregate by score_date"
-    RAW_ARTIFACTS ||--o{ RAW_ARTIFACT_LOCATIONS : "has verified copies"
+    NVD --> NW --> NS
+    CISA --> CS
+    EPSS --> ES
+    NS --> GD
+    CS --> GD
+    ES --> GD
+    GD --> GS
+    GD --> PC
+    GS --> PC
 ```
 
-Dotted relationships are logical analytical joins, not database foreign keys. A source may
-legitimately publish a CVE before or without another source.
+PostgreSQL is not an application-data layer in the active runtime. Docker Compose creates
+separate logical databases for Airflow and Metabase metadata. The repository retains SQLAlchemy
+models, Alembic migrations and repository tests for legacy compatibility, historical migration
+and recovery tooling.
 
-## Table roles and grains
+## Layer roles and grains
 
-| Layer | Table/storage | Grain | Role |
+| Layer | Dataset or state | Grain / identity | Main guarantee |
 | --- | --- | --- | --- |
-| Raw | Local path or `s3://bucket/bronze/source=<source>/sha256=<sha256>.<ext>` | One exact unique payload per source/hash | Replayable immutable evidence |
-| Manifest | `raw_artifacts` | One source/hash | Searchable Raw provenance and observation metadata |
-| Location | `raw_artifact_locations` | One artifact/backend | Independently verified local and S3 copies |
-| Coverage | `ingestion_checkpoints` | One source | Last completely committed NVD modified-window boundary |
-| Current | `nvd_cves` | One CVE | Latest accepted NVD projection |
-| Current | `cisa_kev_vulnerabilities` | One CVE | Latest accepted KEV state |
-| History | `cisa_kev_changes` | One revision/CVE event | Derived CISA baseline/add/modify/remove history |
-| History | `epss_scores` | One CVE/source date | Configurably retained detailed score history |
-| Current | `epss_current` | One CVE | Latest accepted EPSS score |
-| Aggregate | `epss_daily_summaries` | One source date | Permanent daily EPSS summary |
-| Analytical | `analytics/*.sql` | Query-specific | Priority queue, search, trends, freshness and quality results |
+| Bronze | NVD source pages | One exact page per source SHA-256 | Original response bytes and pagination evidence are immutable |
+| Bronze | NVD window manifest | One request mode and UTC window | Published only after complete pagination |
+| Bronze | CISA catalog | One exact complete snapshot per SHA-256 | Empty, count-mismatched or implausibly small catalogs are quarantined |
+| Bronze | EPSS archive | One exact compressed file per source date and SHA-256 | Source date and completeness checks pass before acceptance |
+| Control | NVD checkpoint | One S3 control object | `covered_until` advances conditionally after a complete accepted chunk |
+| Silver | NVD windows | CVE observations inside one committed request window | Latest `lastModified` wins during Gold resolution; equal-version conflicts fail |
+| Silver | CISA snapshots | One CVE inside one committed revision | Snapshot identity and effective time remain explicit |
+| Silver | EPSS scores | One CVE per `score_date` | Unique CVE/date, typed ranges and exact source date |
+| Gold | `vulnerability_priority_daily` | One prioritised CVE per `snapshot_date` and immutable `run_id` | Explainable tier plus source lineage |
+| Gold | `vulnerability_priority_summary_daily` | One tier per `snapshot_date` and `run_id` | Reconciles exactly with Gold detail |
+| Serving | Glue Catalog and Athena views | Exact committed S3 partitions | Readers never depend on an uncommitted broad prefix |
 
-## Write invariants
+## Bronze object identities
 
-1. Raw exact bytes are persisted before parsing or normalized database writes.
-2. `(source, sha256)` and all business keys are idempotent under retry.
-3. One logical artifact may have both local and S3 locations; reads never silently cross backend.
-4. NVD current state changes only when the incoming `last_modified` is not older.
-5. EPSS history is keyed by source date; `epss_current` cannot regress to an older date.
-6. CISA accepts only non-empty, structurally valid, count-consistent snapshots and rejects
-   implausible shrinkage against an established current table.
-7. An incomplete NVD pagination traversal does not advance the coverage checkpoint.
-8. CISA omissions do not physically delete current rows.
-8. Operational errors roll back normalized writes and propagate to Airflow as failed tasks.
+Accepted source bytes use content-addressed S3 keys such as:
 
-## Analytical model
+```text
+s3://<bronze-bucket>/bronze/source=nvd/sha256=<sha256>.json
+s3://<bronze-bucket>/bronze/source=cisa_kev/sha256=<sha256>.json
+s3://<bronze-bucket>/bronze/source=epss/sha256=<sha256>.csv.gz
+```
 
-The main product is a read-only vulnerability priority queue. It builds a CVE universe from
-CISA KEV and current EPSS, then left-joins NVD, CISA and recent EPSS signals. Left joins are
-intentional: temporarily missing enrichment must not hide a confirmed KEV entry.
+Rejected bytes use the isolated quarantine prefix and do not produce a successful source commit:
 
-The policy produces explainable `P1`, `P2`, `P3` and `WATCH` tiers. It does not materialise
-an opaque universal risk score and does not claim organisational exposure. Supporting SQL
-provides ransomware context, rising EPSS, vulnerability search and data-quality status.
+```text
+s3://<bronze-bucket>/bronze/_quarantine/source=<source>/sha256=<sha256>.<extension>
+```
 
-## Evolution boundary
+## Silver source semantics
 
-At current scale PostgreSQL is the serving and analytical store. The documented target can
-move immutable Raw to S3 and multi-year history to Parquet/Iceberg while preserving these
-business grains and invariants. AWS services are an optional extension, not a prerequisite
-for the capstone MVP.
+- **NVD:** publication time and modification time are different. Daily ingestion follows
+  `lastModified`; historical `published` and recovery `modified` modes remain separate. Gold
+  resolves multiple committed observations using source `lastModified` ordering.
+- **CISA KEV:** one feed is a complete current catalog, not a historical-date API. A requested
+  backfill range performs one current `snapshot_sync`; historical revisions require actual
+  accepted revision evidence.
+- **EPSS:** `score_date` is part of the business key. Acquisition time never substitutes for the
+  score date, and historical retrieval targets the requested archive date.
 
+Each Silver partition contains typed compressed Parquet and a manifest describing the exact
+Bronze input, schema/transform version, record count, output checksum and effective time. Writers
+publish data first and the manifest last. Identical retries verify and reuse committed output;
+conflicting content for the same immutable identity fails.
+
+## Gold analytical model
+
+The Gold detail product combines committed Silver inputs by CVE ID and produces the reviewable
+tiers `P1`, `P2`, `P3` and `WATCH`. Left joins preserve a confirmed KEV entry even when NVD or EPSS
+enrichment is temporarily absent.
+
+The Gold summary contains one row for every tier, including zero-count tiers. Before publication,
+quality gates verify schema, allowed tiers, unique business keys, EPSS ranges and exact
+detail/summary reconciliation.
+
+`run_id` derives from the canonical input fingerprint. The shared product commit is written after
+both detail and summary succeed. Glue Catalog registers only the exact committed run locations,
+and Athena views form the serving contract for Metabase.
+
+Important lineage fields include:
+
+- `snapshot_date` and immutable `run_id`;
+- `policy_version` and `input_fingerprint`;
+- source-effective timestamps and selected Silver manifest identities;
+- reconstruction indicators such as `nvd_history_complete`.
+
+## Invariants
+
+1. Exact source bytes are retained before analytical transformation.
+2. Syntactically valid but implausibly incomplete payloads do not become successful inputs.
+3. Retries reuse stable content and partition identities instead of creating duplicates.
+4. NVD coverage advances only after complete pagination and accepted Bronze publication.
+5. Silver manifests and the Gold product commit are published last.
+6. Gold detail and summary reconcile before Catalog registration.
+7. Missing cross-source enrichment does not hide a confirmed CISA KEV entry.
+8. No dataset claims organisation-specific exposure without asset inventory and product matching.
+
+## Legacy PostgreSQL boundary
+
+`migrations/`, `src/threatflow/models/` and `src/threatflow/repository/` describe the earlier local
+application model and remain covered by disposable PostgreSQL integration tests. Bootstrap,
+restore and reconciliation utilities may read that historical manifest state. New daily
+ingestion, Silver publication and Gold serving must not depend on those business tables.

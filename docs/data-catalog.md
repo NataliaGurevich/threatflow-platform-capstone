@@ -1,5 +1,9 @@
 # ThreatFlow data catalog
 
+This catalog describes the active S3 Bronze/Silver/Gold model first. The PostgreSQL tables later
+in the document are retained compatibility schemas used by migration, restore and repository
+tests; they are not the active daily serving path.
+
 ## Conventions
 
 - All timestamps are stored as timezone-aware values and interpreted in UTC.
@@ -21,7 +25,7 @@ or modified windows with pagination.
 
 | Source field | Type | Meaning and project treatment |
 | --- | --- | --- |
-| `cve.id` | string | CVE identifier; maps to `nvd_cves.cve_id` |
+| `cve.id` | string | CVE identifier; maps to Silver/Gold `cve_id` |
 | `cve.descriptions[]` | array | English description preferred; another valid description is fallback |
 | `cve.published` | timestamp | Original publication time; not a modification checkpoint |
 | `cve.lastModified` | timestamp | Source version ordering and incremental modified-window field |
@@ -85,9 +89,8 @@ valid small file may be incomplete; EPSS is neither impact nor organisational ri
 
 ### `silver/epss_scores`
 
-**Status:** local partition transformation and idempotent historical bootstrap implemented and
-verified. The independent AWS S3 Bronze → SQS → Lambda → S3 Silver path is implemented;
-deployment and end-to-end cloud verification are tracked separately.
+**Status:** source-specific S3 Bronze → SQS → Lambda → S3 Silver transformation implemented with
+immutable manifests and idempotent replay.
 
 **Format:** Apache Parquet with ZSTD level 3 compression.
 
@@ -115,11 +118,28 @@ SHA-256, parser rules, manifest row count and EPSS completeness before publicati
 the same source/version verifies and reuses the partition; a different source hash for the same
 date fails until an explicit correction policy is implemented.
 
-## Application and control tables
+### Other active Silver datasets
+
+| Dataset | Grain | Effective identity | Main guarantee |
+| --- | --- | --- | --- |
+| NVD committed windows | One CVE observation inside one accepted request window | mode, UTC window and Bronze page identities | Complete pagination; Gold resolves the newest `lastModified` |
+| CISA KEV snapshots | One CVE inside one accepted catalog revision | snapshot SHA-256/revision and effective time | Complete current-catalog semantics; no manufactured historical dates |
+
+### Gold datasets
+
+| Dataset | Grain | Purpose |
+| --- | --- | --- |
+| `vulnerability_priority_daily` | One prioritised CVE per `snapshot_date` and immutable `run_id` | Explainable P1/P2/P3/WATCH investigation queue with lineage |
+| `vulnerability_priority_summary_daily` | One priority tier per `snapshot_date` and `run_id` | Current KPIs and historical trends; reconciles with detail |
+
+Glue Catalog partitions point to exact committed S3 run locations. Athena views, rather than a
+PostgreSQL application database, are the active serving contract used by Metabase.
+
+## Legacy compatibility and control tables
 
 | Table | Grain and key | Purpose | Update/retention behavior |
 | --- | --- | --- | --- |
-| `nvd_cves` | Latest record per `cve_id` | Searchable current NVD state and CVSS/CWE/reference enrichment | Conditional UPSERT; an older `last_modified` cannot replace a newer row |
+| `nvd_cves` | Latest record per `cve_id` | Legacy current NVD projection | Conditional UPSERT; an older `last_modified` cannot replace a newer row |
 | `cisa_kev_vulnerabilities` | Latest accepted KEV entry per `cve_id` | Current confirmed-exploitation/remediation context | Idempotent UPSERT; missing snapshot entries are not physically deleted |
 | `cisa_kev_changes` | One CVE event per `(commit_sha, cve_id)` | Baseline/added/modified/removed history derived from valid snapshots | `revision_type` distinguishes Git commit and content SHA-256 revisions |
 | `epss_scores` | One row per `(cve_id, score_date)` | Detailed recent EPSS history | Retains the configured number of inclusive source dates, 30 by default |
@@ -129,7 +149,7 @@ date fails until an explicit correction policy is implemented.
 | `raw_artifact_locations` | One current location per `(artifact_id, backend)` | Verified local and/or S3 physical copies | Location re-verification updates locator/version and `last_verified_at` |
 | `ingestion_checkpoints` | One row per `source` | Durable successful coverage boundary | NVD checkpoint advances only after a complete successful commit |
 
-## Important application fields
+## Important legacy application fields
 
 ### `nvd_cves`
 
@@ -172,15 +192,14 @@ date fails until an explicit correction policy is implemented.
 | `storage_version_id` | nullable text | S3 version returned by a versioned bucket |
 | `first_recorded_at`, `last_verified_at` | timestamptz | Location discovery and latest successful verification times |
 
-The `threatflow-reconcile-raw-storage` command selects local locations without an S3 peer.
+The legacy `threatflow-reconcile-raw-storage` path selects local locations without an S3 peer.
 Dry-run validates size and SHA-256 without AWS calls. Apply mode records an S3 location only
 after the adapter has verified the stored object's checksum and metadata; it does not change the
 logical artifact's `seen_count`.
 
-For new ingestion, optional validated replication records both local and S3 locations in the
-same manifest transaction and still increments `seen_count` once. Local storage occurs before
-parsing so rejected bytes remain available for diagnosis. S3 is an accepted Bronze location:
-only payloads that pass all source-specific validation and completeness checks are promoted.
+These manifest tables support historical reconciliation and restore workflows. New daily
+ingestion writes directly to the S3 Bronze contract; rejected payloads use the quarantine prefix
+and do not become accepted Bronze inputs.
 
 ## Relationships and quality interpretation
 
